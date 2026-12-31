@@ -1,6 +1,6 @@
 # AWS EBS Audit Toolkit
 
-> **Project contributors:** Jas Johal (@jasjohal200) and Earlier Contributor (@earlier-contributor). **Original repository:** [earlier-contributor/coding-clinic-problem-3-ebs-audit](https://github.com/earlier-contributor/coding-clinic-problem-3-ebs-audit).
+> **Contributors:** Jas Johal (@jasjohal200) and an earlier contributor whose personal identifiers are omitted by agreement. Earlier contributions remain in the project history.
 
 A read-only Python tool that finds old, unattached Amazon EBS volumes across
 AWS accounts, estimates what they cost each month, and produces a report a
