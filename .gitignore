@@ -1,5 +1,6 @@
 __pycache__/
 *.pyc
 ebs-report.json
+ebs-report.csv
 deletion-plan.json
 
