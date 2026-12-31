@@ -2,6 +2,7 @@
 """Report old unattached EBS volumes and write an optional deletion plan."""
 
 import argparse
+import csv
 import json
 import sys
 from datetime import datetime, timedelta, timezone
@@ -38,6 +39,61 @@ def make_record(account_id, account_name, region, volume, cutoff, rate):
     }
 
 
+CSV_FIELDS = [
+    "account_id", "account_name", "region", "volume_id", "volume_type",
+    "size_gib", "created_at", "estimated_monthly_cost_usd",
+]
+
+
+def _group_totals(rows, key):
+    groups = {}
+    for row in rows:
+        bucket = groups.setdefault(
+            row[key], {"volume_count": 0, "size_gib": 0,
+                       "estimated_monthly_cost_usd": 0.0})
+        bucket["volume_count"] += 1
+        bucket["size_gib"] += row["size_gib"]
+        bucket["estimated_monthly_cost_usd"] = round(
+            bucket["estimated_monthly_cost_usd"]
+            + row["estimated_monthly_cost_usd"], 2)
+    # Biggest estimated cost first, name as a stable tie-breaker.
+    return dict(sorted(
+        groups.items(),
+        key=lambda item: (-item[1]["estimated_monthly_cost_usd"], item[0]),
+    ))
+
+
+def summarize_report(report):
+    """Group report rows by account, region and volume type for triage."""
+    rows = report.get("volumes", [])
+    return {
+        "by_account": _group_totals(rows, "account_id"),
+        "by_region": _group_totals(rows, "region"),
+        "by_volume_type": _group_totals(rows, "volume_type"),
+        "largest_volumes": [
+            row["volume_id"] for row in sorted(
+                rows, key=lambda r: (-r["size_gib"], r["volume_id"]))[:5]
+        ],
+    }
+
+
+def sorted_rows(report):
+    """Rows ordered for review: highest estimated cost first."""
+    return sorted(
+        report.get("volumes", []),
+        key=lambda r: (-r["estimated_monthly_cost_usd"], r["volume_id"]),
+    )
+
+
+def write_csv(path, report):
+    """Write the report rows as CSV so they can be sorted in a spreadsheet."""
+    with Path(path).open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.DictWriter(handle, fieldnames=CSV_FIELDS)
+        writer.writeheader()
+        for row in sorted_rows(report):
+            writer.writerow({field: row[field] for field in CSV_FIELDS})
+
+
 def build_report(accounts, older_than_days, rate, now=None):
     """Build a deterministic report from fixture-style account and volume data."""
     now = now or datetime.now(timezone.utc)
@@ -51,7 +107,7 @@ def build_report(accounts, older_than_days, rate, now=None):
             )
             if row:
                 rows.append(row)
-    return {
+    report = {
         "generated_at": now.isoformat(),
         "older_than_days": older_than_days,
         "estimated_rate_usd_per_gib_month": rate,
@@ -60,6 +116,8 @@ def build_report(accounts, older_than_days, rate, now=None):
         "estimated_monthly_cost_usd": round(sum(r["estimated_monthly_cost_usd"] for r in rows), 2),
         "volumes": rows,
     }
+    report["summary"] = summarize_report(report)
+    return report
 
 
 def discover_accounts(org_client):
@@ -127,6 +185,8 @@ def main(argv=None):
     parser.add_argument("--rate", type=float, default=0.08, help="estimated USD per GiB-month")
     parser.add_argument("--output", type=Path, default=Path("ebs-report.json"))
     parser.add_argument("--deletion-plan", type=Path)
+    parser.add_argument("--csv", type=Path,
+                        help="also write report rows to this CSV file")
     args = parser.parse_args(argv)
 
     if args.older_than_days < 1 or args.rate < 0:
@@ -139,6 +199,8 @@ def main(argv=None):
             accounts = collect_live_accounts(args.profile, args.region, args.role_name)
         report = build_report(accounts, args.older_than_days, args.rate)
         write_json(args.output, report)
+        if args.csv:
+            write_csv(args.csv, report)
         if args.deletion_plan:
             write_json(args.deletion_plan, {
                 "warning": "Review this list before deleting any volume.",
@@ -151,6 +213,8 @@ def main(argv=None):
     print(f"FOUND {report['volume_count']} old unattached volumes")
     print(f"ESTIMATED MONTHLY COST: ${report['estimated_monthly_cost_usd']:.2f}")
     print(f"REPORT: {args.output}")
+    if args.csv:
+        print(f"CSV: {args.csv}")
     return 0
 
 
